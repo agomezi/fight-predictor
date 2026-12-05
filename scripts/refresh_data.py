@@ -57,7 +57,9 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from src.data_loading import FIGHTERS_CSV, FIGHTS_CSV, load_fights  # noqa: E402
+from src.data_loading import (  # noqa: E402
+    FIGHTERS_CSV, FIGHTS_CSV, NAME_ALIASES, load_fights,
+)
 from src.espn import (  # noqa: E402
     CTRL_TRACKED_FROM,
     POLITE_DELAY_S,
@@ -129,6 +131,33 @@ def fold(name: str) -> str:
     decomposed = unicodedata.normalize("NFKD", text)
     ascii_only = "".join(c for c in decomposed if not unicodedata.combining(c))
     return re.sub(r"[^a-z ]", "", ascii_only.lower()).strip()
+
+
+def likely_splits(new_names, existing_names) -> list:
+    """(new, existing) pairs that are probably one fighter under two spellings.
+
+    Same tokens in another order ("Jingnan Xiong" / "Xiong Jingnan"), the same
+    letters with spaces or hyphens moved ("Aori Qileng" / "Aoriqileng"), or one
+    name a longer form of the other sharing 2+ tokens ("Matthieu Letho Duclos" /
+    "Matthieu Duclos"). Only a WARNING for a human to confirm and add to
+    NAME_ALIASES -- never merged automatically, because brothers like "Jessie
+    Rosas" / "Jesse Rosas Jr." would also share tokens under a looser rule.
+    """
+    def tokens(n):
+        return frozenset(fold(n.replace("-", " ")).split())
+
+    by_tokens = {tokens(n): n for n in existing_names}
+    by_letters = {fold(n).replace(" ", ""): n for n in existing_names}
+    pairs = []
+    for n in new_names:
+        t = tokens(n)
+        hit = by_tokens.get(t) or by_letters.get(fold(n).replace(" ", ""))
+        if hit is None:
+            hit = next((e for k, e in by_tokens.items()
+                        if len(k & t) >= 2 and (k < t or t < k)), None)
+        if hit is not None and hit != n:
+            pairs.append((n, hit))
+    return pairs
 
 
 def synth_fight_url(date_iso: str, a: str, b: str) -> str:
@@ -262,20 +291,8 @@ def build_rows(events, columns, canon=None, verbose=True):
     return rows, failed
 
 
-# Hand-verified aliases: a fighter the source spells differently from the bios
-# in a way no general rule can safely fix. Each entry was checked against the
-# bios record (DOB, height, division, prior bouts) before being added.
-#
-# WHY NOT A RULE. The obvious rule -- strip Jr./Sr./III -- is unsafe: 13 base
-# names in the bios are shared by two rows, and some of those are RELATIVES, not
-# spellings. "Jessie Rosas" and "Jesse Rosas Jr." are brothers who have both
-# fought in the UFC, so a suffix-stripping rule would merge two people into one
-# record. That is a worse error than the split it fixes, and it would be
-# invisible afterwards. So this stays a short, explicit, auditable list.
-NAME_ALIASES = {
-    # ESPN spelling            -> bios spelling
-    "Michael Aswell": "Michael Aswell Jr.",
-}
+# NAME_ALIASES lives in src/data_loading.py: load_fights applies the same table
+# to the stored CSVs, so the scrape and the loader cannot disagree.
 
 
 def canonicalise(name: str, canon: dict) -> str:
@@ -449,6 +466,10 @@ def main() -> None:
     if args.add_bio_stubs:
         fresh = {n for r in new_rows for n in (r["Fighter_1"], r["Fighter_2"])}
         stubs = sorted(n for n in fresh if fold(n) not in known)
+        for new, old in likely_splits(stubs, bios_all["Fighter_Name"].astype(str)):
+            print(f"  !! possible split: new stub {new!r} looks like existing "
+                  f"{old!r}. If they are one fighter, add the pair to "
+                  "NAME_ALIASES in src/data_loading.py and re-run.")
         if stubs:
             bio_out = Path(args.out).with_name("ufc_fighters_refreshed.csv")
             stub_rows = []

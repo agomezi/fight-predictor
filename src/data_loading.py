@@ -75,6 +75,53 @@ def parse_percent(value: object) -> float:
     return float(m.group(1)) / 100.0 if m else np.nan
 
 
+# Hand-verified aliases: scraped spelling -> the canonical spelling (the row
+# that carries the fighter's bios). Each entry was checked by division, fight
+# dates and, where available, DOB before being added.
+#
+# Applied when the CSVs are LOADED, not by rewriting them: data/ is gitignored,
+# so a fix to the files would not survive a re-download, and every reader of
+# the fight table goes through load_fights.
+#
+# WHY NOT A RULE. The obvious rule -- strip Jr./Sr./III -- is unsafe: 13 base
+# names in the bios are shared by two rows, and some of those are RELATIVES, not
+# spellings. "Jessie Rosas" and "Jesse Rosas Jr." are brothers who have both
+# fought in the UFC, so a suffix-stripping rule would merge two people into one
+# record. That is a worse error than the split it fixes, and it would be
+# invisible afterwards. So this stays an explicit, auditable list.
+#
+# The 2026-12 entries were found after the Wikipedia and ESPN refreshes wrote
+# blank-bio stub rows for fighters already in the data under another spelling.
+# Each stub took a slice of a career with it: rolling features and Elo for
+# those bouts started from nothing.
+NAME_ALIASES = {
+    "Michael Aswell": "Michael Aswell Jr.",
+    "Abdul-Rakhman Yakhyaev": "Abdul Rakhman Yakhyaev",
+    "Aori Qileng": "Aoriqileng",
+    # Two "Bruno Silva" rows; the flyweight one is picked by division weight.
+    "Bruno Gustavo da Silva": "Bruno Silva",
+    "Carlos Diego Ferreira": "Diego Ferreira",
+    "Choi Doo-ho": "Dooho Choi",
+    # Same fighter, same division, consecutive bouts -- not a relative.
+    "Eric McConico Jr.": "Eric McConico",
+    "Jan Błachowicz": "Jan Blachowicz",
+    "Jingnan Xiong": "Xiong Jingnan",
+    "Jose Miguel Delgado": "Jose Delgado",
+    "José Henrique Souza": "Jose Henrique",
+    "José Souza": "Jose Henrique",
+    "José Mauro Delano": "Jose Delano",
+    # Same fighter returning after a layoff -- not a relative.
+    "Kai Kamaka III": "Kai Kamaka",
+    "Ko Seok-hyeon": "Seokhyeon Ko",
+    "Matthieu Letho Duclos": "Matthieu Duclos",
+    "Michał Oleksiejczuk": "Michal Oleksiejczuk",
+    "Nina Milošević": "Nina Nikolija Milošević",
+    "Robert Ruchała": "Robert Ruchala",
+    "Waldo Cortes-Acosta": "Waldo Cortes Acosta",
+    "You Su-young": "SuYoung You",
+}
+
+
 # Career-average percentage columns stored as "38%" strings.
 PERCENT_COLS = ["Str_Acc", "Str_Def", "TD_Acc", "TD_Def"]
 
@@ -82,6 +129,9 @@ PERCENT_COLS = ["Str_Acc", "Str_Def", "TD_Acc", "TD_Def"]
 def load_fighters(path: Path = FIGHTERS_CSV) -> pd.DataFrame:
     """Load the fighter-profile CSV and normalize biometric columns to numbers."""
     df = pd.read_csv(path)
+    # An aliased name's stub row is the duplicate; its fights now carry the
+    # canonical name, so keeping it would leave an empty twin to resolve to.
+    df = df[~df["Fighter_Name"].isin(NAME_ALIASES)].reset_index(drop=True)
     df["Height_in"] = df["Height"].apply(parse_height_to_inches)
     df["Reach_in"] = df["Reach"].apply(parse_reach_to_inches)
     df["Weight_lbs"] = df["Weight"].apply(parse_weight_to_lbs)
@@ -92,8 +142,10 @@ def load_fighters(path: Path = FIGHTERS_CSV) -> pd.DataFrame:
 
 
 def load_fights(path: Path = FIGHTS_CSV) -> pd.DataFrame:
-    """Load the fight CSV and parse the event date."""
+    """Load the fight CSV, canonicalise aliased names, and parse the event date."""
     df = pd.read_csv(path)
+    for col in ("Fighter_1", "Fighter_2", "Winner"):
+        df[col] = df[col].replace(NAME_ALIASES)
     df["Event_Date"] = pd.to_datetime(df["Event_Date"], errors="coerce")
     return df
 
