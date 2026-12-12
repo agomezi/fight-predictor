@@ -58,7 +58,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from src.data_loading import (  # noqa: E402
-    FIGHTERS_CSV, FIGHTS_CSV, NAME_ALIASES, load_fights,
+    FIGHTERS_CSV, FIGHTS_CSV, KNOWN_DIFFERENT, NAME_ALIASES, load_fights,
 )
 from src.espn import (  # noqa: E402
     CTRL_TRACKED_FROM,
@@ -142,6 +142,7 @@ def likely_splits(new_names, existing_names) -> list:
     "Matthieu Duclos"). Only a WARNING for a human to confirm and add to
     NAME_ALIASES -- never merged automatically, because brothers like "Jessie
     Rosas" / "Jesse Rosas Jr." would also share tokens under a looser rule.
+    Pairs in KNOWN_DIFFERENT are skipped.
     """
     def tokens(n):
         return frozenset(fold(n.replace("-", " ")).split())
@@ -155,7 +156,7 @@ def likely_splits(new_names, existing_names) -> list:
         if hit is None:
             hit = next((e for k, e in by_tokens.items()
                         if len(k & t) >= 2 and (k < t or t < k)), None)
-        if hit is not None and hit != n:
+        if hit is not None and hit != n and frozenset((n, hit)) not in KNOWN_DIFFERENT:
             pairs.append((n, hit))
     return pairs
 
@@ -305,8 +306,12 @@ def canonicalise(name: str, canon: dict) -> str:
     those without touching the core matcher, which the existing 8,400 fights
     depend on.
     """
-    name = NAME_ALIASES.get(name, name)
-    return canon.get(fold(name), name)
+    alias = NAME_ALIASES.get(name, name)
+    if alias != name:
+        # Visible on purpose: an alias on a common name ("José Souza") would
+        # also swallow a different fighter who debuts under it.
+        print(f"  alias applied: {name!r} -> {alias!r}")
+    return canon.get(fold(alias), alias)
 
 
 def validate(existing: pd.DataFrame, new_rows, known_names) -> list:

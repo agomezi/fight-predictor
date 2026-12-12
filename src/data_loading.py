@@ -121,6 +121,11 @@ NAME_ALIASES = {
     "You Su-young": "SuYoung You",
 }
 
+# Name pairs checked by hand and found to be DIFFERENT fighters. The split
+# detector (refresh_data.likely_splits) skips them, so a false alarm can be
+# cleared without the wrong fix of aliasing two people together.
+KNOWN_DIFFERENT: set[frozenset] = set()
+
 
 # Career-average percentage columns stored as "38%" strings.
 PERCENT_COLS = ["Str_Acc", "Str_Def", "TD_Acc", "TD_Def"]
