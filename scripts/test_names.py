@@ -31,7 +31,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.refresh_data import NAME_ALIASES, canonicalise, fold  # noqa: E402
+from scripts.refresh_data import (  # noqa: E402
+    NAME_ALIASES, canonicalise, fold, likely_splits,
+)
+from src.data_loading import (  # noqa: E402
+    FIGHTERS_CSV, FIGHTS_CSV, KNOWN_DIFFERENT, load_fighters, load_fights,
+)
 
 failures = []
 
@@ -101,6 +106,51 @@ for scraped, expected in NAME_ALIASES.items():
 # An alias must not fire on a name it was not written for.
 check("canonicalise leaves an unknown name alone",
       canonicalise("Salahdine Parnasse", canon) == "Salahdine Parnasse")
+
+print()
+print("=" * 78)
+print("ALIAS TABLE IS ONE HOP")
+print("=" * 78)
+# load_fights applies the table with one replace(); a chain (A -> B -> C) would
+# leave fights stranded on B.
+chained = sorted(k for k, v in NAME_ALIASES.items() if v in NAME_ALIASES or v == k)
+check("no alias points at another alias or itself", not chained, f"{chained}")
+
+print()
+print("=" * 78)
+print("SPLIT DETECTOR")
+print("=" * 78)
+existing = ["Matthieu Duclos", "Xiong Jingnan", "Aoriqileng",
+            "Waldo Cortes Acosta", "Jesse Rosas Jr."]
+found = dict(likely_splits(
+    ["Matthieu Letho Duclos", "Jingnan Xiong", "Aori Qileng",
+     "Waldo Cortes-Acosta", "Jessie Rosas", "Salahdine Parnasse"], existing))
+for new, old in [("Matthieu Letho Duclos", "Matthieu Duclos"),
+                 ("Jingnan Xiong", "Xiong Jingnan"),
+                 ("Aori Qileng", "Aoriqileng"),
+                 ("Waldo Cortes-Acosta", "Waldo Cortes Acosta")]:
+    check(f"flags {new!r} as {old!r}", found.get(new) == old, f"got {found.get(new)!r}")
+check("brothers are not flagged", "Jessie Rosas" not in found)
+check("an unrelated new name is not flagged", "Salahdine Parnasse" not in found)
+KNOWN_DIFFERENT.add(frozenset(("Matthieu Letho Duclos", "Matthieu Duclos")))
+skipped = dict(likely_splits(["Matthieu Letho Duclos"], existing))
+KNOWN_DIFFERENT.clear()
+check("a KNOWN_DIFFERENT pair is not flagged", not skipped, f"{skipped}")
+
+if FIGHTERS_CSV.exists() and FIGHTS_CSV.exists():
+    print()
+    print("=" * 78)
+    print("NO SPLIT IDENTITIES SURVIVE LOADING (local data)")
+    print("=" * 78)
+    bios = load_fighters()
+    stub = bios["Fighter_URL"].astype(str).str.match(r"(espn|wiki):")
+    # Against every name, stubs included: a name never matches itself.
+    left = likely_splits(bios.loc[stub, "Fighter_Name"], bios["Fighter_Name"])
+    check("no stub row looks like another fighter", not left, f"{left}")
+    fights = load_fights()
+    named = set(fights["Fighter_1"]) | set(fights["Fighter_2"])
+    stale = sorted(named & set(NAME_ALIASES))
+    check("no fight still uses an aliased spelling", not stale, f"{stale}")
 
 print()
 print("=" * 78)

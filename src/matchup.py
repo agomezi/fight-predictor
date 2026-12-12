@@ -34,7 +34,7 @@ import difflib
 import numpy as np
 import pandas as pd
 
-from src.data_loading import load_fighters
+from src.data_loading import NAME_ALIASES, load_fighters
 from src.features import (
     BOUT_CONTEXT_NAMES,
     FEATURE_NAMES,
@@ -115,7 +115,7 @@ class FighterBios:
         Returns (None, reason) when the name is unknown or ambiguous, so a CLI
         can report which of the two it was instead of guessing.
         """
-        grp = self._by_name.get(name)
+        grp = self._by_name.get(NAME_ALIASES.get(name, name))
         if grp is None:
             return None, f"no fighter named {name!r}"
         if len(grp) == 1:
@@ -131,7 +131,7 @@ class FighterBios:
         return str(grp.loc[idx, "Fighter_URL"]), "resolved by division weight"
 
     def candidates(self, name: str):
-        grp = self._by_name.get(name)
+        grp = self._by_name.get(NAME_ALIASES.get(name, name))
         return [] if grp is None else list(grp["Fighter_URL"])
 
     def suggest(self, name: str, limit: int = 6):
